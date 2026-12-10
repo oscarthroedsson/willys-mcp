@@ -1,4 +1,4 @@
-import puppeteer, { type Browser } from "puppeteer";
+import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
 import { HEADLESS } from "../config.js";
 import {
   BASE,
@@ -94,6 +94,18 @@ export async function verifySession(cookies: string): Promise<Result<true>> {
   return err(res.kind, `Kunde inte verifiera inloggningen: ${res.message}`);
 }
 
+/** First element matching any selector, trying the selectors in priority order. */
+async function firstMatch(
+  page: Page,
+  selectors: readonly string[],
+): Promise<ElementHandle<Element> | null> {
+  for (const sel of selectors) {
+    const el = await page.$(sel);
+    if (el) return el;
+  }
+  return null;
+}
+
 export async function harvestCookies(
   creds: Credentials,
 ): Promise<Result<string>> {
@@ -130,11 +142,11 @@ export async function harvestCookies(
     // Wait for the form to exist before reaching for it; the page hydrates
     // asynchronously and grabbing the inputs too early yields nulls.
     await page
-      .waitForSelector(LOGIN_SELECTORS.password, { timeout: 10_000 })
+      .waitForSelector(LOGIN_SELECTORS.password.join(", "), { timeout: 10_000 })
       .catch(() => undefined);
 
-    const user = await page.$(LOGIN_SELECTORS.username);
-    const pass = await page.$(LOGIN_SELECTORS.password);
+    const user = await firstMatch(page, LOGIN_SELECTORS.username);
+    const pass = await firstMatch(page, LOGIN_SELECTORS.password);
     if (!user || !pass) {
       return err("SHAPE", "Inloggningsformuläret hittades inte");
     }
@@ -171,15 +183,15 @@ export async function harvestCookies(
     // Still on the form? The click did nothing. Submit the form itself.
     if (await page.$(LOGIN_SELECTORS.stillOnForm)) {
       log.debug("knappklicket skickade inte formuläret, provar requestSubmit()");
-      await page.evaluate((sel: string) => {
-        const form = document.querySelector(sel)?.closest("form");
+      await pass.evaluate((el) => {
+        const form = el.closest("form");
         if (!form) return;
-        if (typeof (form as HTMLFormElement).requestSubmit === "function") {
-          (form as HTMLFormElement).requestSubmit();
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
         } else {
-          (form as HTMLFormElement).submit();
+          form.submit();
         }
-      }, LOGIN_SELECTORS.password);
+      });
 
       await new Promise((r) => setTimeout(r, LOGIN_TIMING.afterSubmitMs));
     }

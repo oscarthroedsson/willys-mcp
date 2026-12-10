@@ -37,6 +37,13 @@ att verktygsnamn, parametrar eller svarsformat du minns kan vara fel. Läs då
 - Borttagna verktyg svarar med sin ersättning i stället för "Okänt verktyg"
   (`RETIRED_TOOLS`).
 
+### Fixat
+
+- `willys_login` misslyckades med "Willys avvisade inloggningen: Obligatoriskt
+  fält". Willys sida har nu sökrutan före inloggningsformuläret och
+  personnumret skrevs in i sökfältet. Inloggningen fyller nu i formulärets egna
+  fält.
+
 ## [1.0.0] - 2026-07-31
 
 Första versionen. Allt före den här är oversionerat.

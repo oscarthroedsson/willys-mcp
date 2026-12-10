@@ -7,9 +7,18 @@
  */
 
 export const LOGIN_SELECTORS = {
-  /** `j_username`/`j_password` are Spring Security's classic form-login names. */
-  username: 'input[name="j_username"], input[type="text"]',
-  password: 'input[name="j_password"], input[type="password"]',
+  /**
+   * Tried in order; the first selector that matches wins. `j_username`/
+   * `j_password` are Spring Security's classic form-login names, and the
+   * generic fallbacks only apply if those disappear.
+   *
+   * Never a single comma-joined selector: page.$ returns the first match in
+   * DOCUMENT order, not selector order. Verified 2026-11-03: the header search
+   * box (input[type="text"]) now precedes the form, so the personnummer was
+   * typed into the search field and Willys answered "Obligatoriskt fält".
+   */
+  username: ['input[name="j_username"]', 'input[type="text"]'],
+  password: ['input[name="j_password"]', 'input[type="password"]'],
   consentButton: 'button[id*="accept"]',
   /** Any surviving password field means the form did not submit. */
   stillOnForm: 'input[type="password"]',
