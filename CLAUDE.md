@@ -96,20 +96,6 @@ kvar minst en major-version. Versionen hårdkodas aldrig, den läses från
 `package.json`, tagga `vx.y.z` och skapa en GitHub Release med samma avsnitt som
 text (`gh release create vx.y.z --notes-file <avsnittet>`).
 
-## Fallgropar som redan kostat tid
-
-- `sort=price:asc` rankar en portionsrätt på 16 kr över ett kilo köttfärs på
-  69 kr. Använd `compareprice:asc`.
-- Facettfilter ligger i `q`, inte i en egen parameter: `q=köttfärs:category:Kött`.
-- Fritextsök utan `mustContain` ger självsäkert nonsens — "torkad dragon"
-  matchade ett hundtugg eftersom det var billigast med ordet "torkad".
-- Produktnäringsvärden ligger i `nutritionsFactList`, inte `nutritionFacts`
-  (som är tom sträng på varje produkt som inspekterats).
-- Willys svarar 400, inte 404, för en produktkod som inte finns.
-- Kundvagnen har ingen delete-endpoint; borttagning är en add med `quantity: 0`.
-- Willys stryper upprepade inloggningar. Återanvänd sessionen (24h TTL) och
-  verifiera den uppströms i stället för att logga in på nytt.
-
 ## Hemligheter
 
 `.env`, `.credentials` och `willys.db*` är gitignorerade och ska förbli det.
