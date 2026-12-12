@@ -10,6 +10,8 @@ import { searchTools } from "./search-tools.js";
 import { sessionTools } from "./session.js";
 import { setupTools } from "./setup-tools.js";
 import { storesTools } from "./stores-tools.js";
+import { DEFAULT_STORE_ID } from "../config.js";
+import { ensureStore } from "../upstream/store-session.js";
 
 /**
  * Every tool, gathered from the per-domain modules.
@@ -94,6 +96,16 @@ export async function dispatch(
       );
     }
     cookies = resolved;
+
+    // Sortiment och lager räknas mot sessionens aktiva butik. Utan den ser en
+    // vara som är slut i användarens butik köpbar ut ända till kassan. Ett
+    // misslyckat byte stoppar inte verktyget — det loggas, och lagerkontrollen
+    // rapporterar själv vilken butik den faktiskt räknade mot.
+    const storeId = DEFAULT_STORE_ID();
+    if (storeId) {
+      const st = await ensureStore(cookies, storeId);
+      if (!st.ok) log.warn("butiken kunde inte aktiveras", { storeId, kind: st.kind });
+    }
   }
 
   try {

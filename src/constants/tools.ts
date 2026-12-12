@@ -20,6 +20,7 @@ export const TOOL = {
   getCart: "willys_get_cart",
   addToCart: "willys_add_to_cart",
   removeFromCart: "willys_remove_from_cart",
+  checkStock: "willys_check_stock",
   getOrders: "willys_get_orders",
   getCustomerInfo: "willys_get_customer_info",
   searchSuggestions: "willys_search_suggestions",

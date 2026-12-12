@@ -13,6 +13,9 @@ import { matchesQuery, attributeConflict } from "../domain/name-match.js";
 import { verifySession } from "../auth/login.js";
 import { addToCart, getCart, removeFromCart } from "../upstream/cart.js";
 import { findCheapest } from "../upstream/cheapest.js";
+import { DEFAULT_STORE_ID } from "../config.js";
+import { ensureStore, type ActiveStore } from "../upstream/store-session.js";
+import { checkStock, type StockLine, type StockStatus } from "../upstream/stock.js";
 import {
   listChoices,
   listNeeds,
@@ -72,6 +75,19 @@ export interface PlannedLine {
    * before buying it. Never blocks — it flags.
    */
   uncertainMatch: boolean;
+  /** Lagerstatus för vald produkt i butiken, när lagerkontrollen kördes. */
+  stock?: StockStatus;
+}
+
+/** Resultatet av planens lagerkontroll — samma bedömning som kassan gör. */
+export interface PlanStockCheck {
+  /** Butiken kontrollen räknade mot; null = ingen butik konfigurerad/aktiv. */
+  store: ActiveStore | null;
+  /** Varför kontrollen inte kunde köras, om den inte kunde det. */
+  skipped?: string;
+  checked: number;
+  /** Rader vars valda produkt är slut eller inte säljs i butiken. */
+  problems: Array<{ key: string; label: string; code: string; name: string; status: StockStatus }>;
 }
 
 export interface BuiltPlan {
@@ -84,6 +100,8 @@ export interface BuiltPlan {
   pendingDecisions: number;
   /** Lines that could not be resolved to any product. */
   unresolved: number;
+  /** Lagerkontroll mot butiken (WILLYS_STORE_ID), om den kördes. */
+  stockCheck?: PlanStockCheck;
 }
 
 export interface BuildOptions {
@@ -104,6 +122,12 @@ export interface BuildOptions {
   acceptMatch?: string[] | undefined;
   /** How many candidate products to consider per ingredient. */
   candidateLimit?: number | undefined;
+  /**
+   * Kontrollera valda produkter mot butikens lager (default true). En rad vars
+   * produkt är slut eller inte säljs i butiken blockeras, så att den aldrig
+   * läggs i vagnen bara för att upptäckas i kassan.
+   */
+  stockCheck?: boolean | undefined;
 }
 
 interface CandidateLookup {
@@ -120,6 +144,12 @@ interface CandidateLookup {
   droppedCategory?: { requested: string; available: string[] };
   /** Facets available for this query, so the caller can narrow correctly. */
   availableCategories: string[];
+  /**
+   * Produkter som matchar men inte går att köpa i butiken (slut eller utanför
+   * butikens sortiment). Sätts bara när inga köpbara kandidater fanns — då är
+   * "kontrollera söktermen" fel råd; varan finns, den är bara slut.
+   */
+  unavailable?: string[];
 }
 
 /** Willys ranks by compare price; we re-rank by what covering the need costs. */
@@ -158,10 +188,24 @@ async function candidatesFor(
 
   const facets = first.data.availableCategories.map((c) => c.name);
 
-  if (first.data.products.length > 0 || !need.category) {
+  if (first.data.products.length > 0) {
     return ok({
       candidates: toCandidates(first.data.products),
       availableCategories: facets,
+    });
+  }
+
+  if (!need.category) {
+    // Inget köpbart. Finns det matchande varor som bara är slut i butiken?
+    const any = await findCheapest(cookies, { ...base, onlyBuyable: false });
+    const unavailable =
+      any.ok && any.data.products.length > 0
+        ? any.data.products.slice(0, 3).map((p) => p.name)
+        : undefined;
+    return ok({
+      candidates: [],
+      availableCategories: facets,
+      ...(unavailable ? { unavailable } : {}),
     });
   }
 
@@ -208,7 +252,16 @@ function decideAction(
   availableCategories: string[],
   need: AggregatedNeed,
   needsWeight: boolean,
+  unavailable?: string[],
 ): PlanAction {
+  if (!chosen && unavailable && unavailable.length > 0) {
+    return {
+      kind: "blocked",
+      reason:
+        `slut i butiken — matchande varor finns men går inte att köpa där just nu ` +
+        `(${unavailable.join(", ")}). Välj en ersättare eller ta bort ingrediensen.`,
+    };
+  }
   if (!chosen) {
     // A count need with no known piece weight: the fix is a weight, not a
     // different search term. Say exactly that.
@@ -407,6 +460,7 @@ export async function buildPlan(
         cands.data.availableCategories,
         need,
         covered.needsWeight,
+        cands.data.unavailable,
       ),
       decision,
       uncertainMatch,
@@ -417,6 +471,43 @@ export async function buildPlan(
     });
   }
 
+  let stockCheck: PlanStockCheck | undefined;
+  if (opts.stockCheck !== false) {
+    const sc = await checkPlanStock(cookies, lines);
+    if (!sc.ok) return sc;
+    stockCheck = sc.data;
+    // Med butiken aktiv visar sökningen bara det som går att köpa där. En vara
+    // som är slut eller utanför butikens sortiment syns då inte alls, så "ingen
+    // produkt" kan lika gärna betyda "slut i butiken" som "fel sökterm".
+    if (stockCheck.store) {
+      const where = stockCheck.store.name ?? `butik ${stockCheck.store.storeId}`;
+      for (const l of lines) {
+        if (!l.chosen && l.action.kind === "blocked" && l.action.reason.startsWith("ingen produkt")) {
+          l.action = {
+            kind: "blocked",
+            reason:
+              `inget köpbart i ${where} matchar — varan kan vara slut eller saknas i ` +
+              `butikens sortiment (sökningen visar bara det som går att köpa där), ` +
+              `eller så är söktermen fel. ${l.action.reason.replace(/^ingen produkt kunde täcka behovet — kontrollera sökterm, kategori och måttslag\.\s*/, "")}`.trim(),
+          };
+        }
+      }
+    }
+    for (const p of stockCheck.problems) {
+      const line = lines.find((l) => l.need.key === p.key);
+      if (!line || !line.chosen) continue;
+      totalCost -= line.chosen.totalCost;
+      unresolved++;
+      line.action = {
+        kind: "blocked",
+        reason:
+          `${p.name} är ${p.status === "slut" ? "slut" : "inte i sortimentet"} i ` +
+          `${stockCheck.store?.name ?? "butiken"} — välj en ersättare (skärp sökterm ` +
+          `eller mustNotContain) eller ta bort ingrediensen.`,
+      };
+    }
+  }
+
   return ok({
     planId,
     lines,
@@ -424,6 +515,63 @@ export async function buildPlan(
     totalCost: Number(totalCost.toFixed(2)),
     pendingDecisions,
     unresolved,
+    ...(stockCheck ? { stockCheck } : {}),
+  });
+}
+
+/**
+ * Kassans lagerkoll, före kassan: kontrollera varje vald produkt mot den
+ * konfigurerade butiken. Sätter `line.stock`. Utan WILLYS_STORE_ID eller om
+ * butiken inte går att aktivera körs ingen kontroll — det sägs i `skipped`
+ * i stället för att tyst låtsas att allt finns.
+ */
+async function checkPlanStock(
+  cookies: string,
+  lines: PlannedLine[],
+): Promise<Result<PlanStockCheck>> {
+  const storeId = DEFAULT_STORE_ID();
+  if (!storeId) {
+    return ok({
+      store: null,
+      skipped: "ingen butik vald (WILLYS_STORE_ID saknas) — lagret kontrolleras först i kassan",
+      checked: 0,
+      problems: [],
+    });
+  }
+  const store = await ensureStore(cookies, storeId);
+  if (!store.ok) {
+    if (store.kind === "AUTH_EXPIRED") return store;
+    return ok({ store: null, skipped: store.message, checked: 0, problems: [] });
+  }
+
+  const withProduct = lines.filter((l) => l.chosen);
+  const codes = withProduct.map((l) => l.chosen!.code);
+  if (codes.length === 0) {
+    return ok({ store: store.data, checked: 0, problems: [] });
+  }
+  const stock = await checkStock(cookies, codes);
+  if (!stock.ok) return stock;
+
+  const byCode = new Map<string, StockLine>(stock.data.map((s) => [s.code, s]));
+  const problems: PlanStockCheck["problems"] = [];
+  for (const l of withProduct) {
+    const s = byCode.get(l.chosen!.code);
+    if (!s) continue;
+    l.stock = s.status;
+    if (s.status === "slut" || s.status === "ej_i_sortiment") {
+      problems.push({
+        key: l.need.key,
+        label: l.need.label,
+        code: l.chosen!.code,
+        name: l.chosen!.name,
+        status: s.status,
+      });
+    }
+  }
+  return ok({
+    store: { storeId: store.data.storeId, name: store.data.name },
+    checked: codes.length,
+    problems,
   });
 }
 
