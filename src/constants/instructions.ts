@@ -77,6 +77,15 @@ först), INTE willys_add_to_cart vara för vara. Servern aggregerar behov över
 recept och räknar om korgen. Ställer den en överskottsfråga (fältet beslut_kravs)
 — svara inte åt användaren, fråga dem. Detaljer: read_doc("help/planning.md").
 
+## Lager i butiken
+
+Med WILLYS_STORE_ID satt räknar sök, planering och lagerkoll mot den butiken
+(servern aktiverar den i sessionen). willys_plan_status och willys_plan_apply
+kontrollerar varje vald vara mot butikens lager — samma koll som kassans
+"Hantera varukorg" — och blockerar det som är slut. willys_check_stock gör
+kollen på hela kundvagnen eller givna koder. Kör den innan användaren går till
+kassan och föreslå ersättare för det som är slut.
+
 ## Kundvagn
 
 Det finns inget kassaverktyg — servern kan fylla vagnen men aldrig lägga en order.

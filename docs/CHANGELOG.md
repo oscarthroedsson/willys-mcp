@@ -30,12 +30,31 @@ att verktygsnamn, parametrar eller svarsformat du minns kan vara fel. Läs då
 
 ### Tillagt
 
+- `willys_check_stock`: lagerkontroll i butiken — samma koll som kassans
+  "Hantera varukorg". Utan `productCodes` kontrolleras hela kundvagnen. Svarar
+  per vara `i lager`, `SLUT i butiken` eller `säljs INTE i butiken`. Butik:
+  `storeId`, annars `WILLYS_STORE_ID`.
+- `willys_plan_status` och `willys_plan_apply` lagerkontrollerar varje vald
+  produkt mot butiken: nytt fält `lager` per rad och blocket `lagerkontroll`
+  (`lagerkontroll_plan` i apply). Rader som är slut blockeras och läggs aldrig i
+  vagnen. Efter en riktig `willys_plan_apply` kontrolleras hela vagnen
+  (`lagerkontroll_kundvagn`).
+
 - `willys_release_notes`: svarar med ändringarna sedan en given version.
 - Serverns version läses nu från `package.json`. Den skickas i
   `initialize`-svaret (`serverInfo.version`) och i instruktionerna, så att en
   AI-klient vet vilken version den pratar med.
 - Borttagna verktyg svarar med sin ersättning i stället för "Okänt verktyg"
   (`RETIRED_TOOLS`).
+
+### Ändrat
+
+- Med `WILLYS_STORE_ID` satt aktiveras butiken i sessionen före varje inloggat
+  anrop. Sök, `willys_find_cheapest` och planeringen visar då bara det som går
+  att köpa i den butiken. Tidigare gällde e-handelns allmänna sortiment, och en
+  vara som var slut i butiken såg köpbar ut ända till kassan.
+- En blockerad planrad utan köpbar träff säger nu att varan kan vara slut i
+  butiken, inte bara "kontrollera sökterm".
 
 ### Fixat
 

@@ -33,6 +33,16 @@ export const ENDPOINTS = {
    */
   product: `${BASE}/axfood/rest/p`,
 
+  /**
+   * Butik i sessionen (v2). `active` ger den butik som sortiment och lager
+   * räknas mot; `activate` (POST, CSRF) byter den: `?storeId=&activelySelected=
+   * &forceAsPickingStore=`. Utan aktiv butik visar sök och produktsidor
+   * e-handelns allmänna sortiment — en vara kan se köpbar ut men vara slut i
+   * butiken, vilket först syns i kassan. Verifierad 2026-12-11.
+   */
+  storeActive: `${BASE}/axfood/rest/v2/store/active`,
+  storeActivate: `${BASE}/axfood/rest/v2/store/activate`,
+
   /** "Others also bought" recommendations for a product code. */
   othersBought: `${BASE}/axfood/rest/products`,
 } as const;

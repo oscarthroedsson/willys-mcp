@@ -15,7 +15,10 @@ import {
   buildPlan,
   type BuiltPlan,
   type PlanAction,
+  type PlanStockCheck,
 } from "../planner/reconcile.js";
+import type { StockStatus } from "../upstream/stock.js";
+import { cartStockCheck } from "./stock-check.js";
 import { defineTool, failure, respond, text } from "./kit.js";
 import { ingredient, planId, sessionId, surplusKeys } from "./schema-parts.js";
 
@@ -169,8 +172,10 @@ export const plannerTools = [
     name: TOOL.planStatus,
     description:
       "Visa vad planen kräver, vilken produkt och mängd som föreslås för varje vara, " +
-      "vad det kostar, och vilka val som väntar på svar om överskott. Läser bara — " +
-      "ändrar varken plan eller kundvagn. Kör detta innan willys_plan_apply.",
+      "vad det kostar, och vilka val som väntar på svar om överskott. Kontrollerar " +
+      "också varje vald produkt mot lagret i butiken (WILLYS_STORE_ID) — samma koll " +
+      "som kassan gör — och blockerar rader som är slut (fältet lagerkontroll). " +
+      "Läser bara — ändrar varken plan eller kundvagn. Kör detta innan willys_plan_apply.",
     needsAuth: true,
     schema: z
       .object({
@@ -200,6 +205,8 @@ export const plannerTools = [
     description:
       "Synka kundvagnen mot planen. Skickar BARA differensen: rätt vara i rätt antal " +
       "ger inget anrop, växande behov byter förpackning eller höjer antalet. " +
+      "Varor som är slut i butiken läggs aldrig i. Efter en riktig körning " +
+      "lagerkontrolleras hela kundvagnen (lagerkontroll_kundvagn). " +
       "dryRun=true (default) visar ändringarna utan att röra vagnen.",
     needsAuth: true,
     schema: z
@@ -237,6 +244,10 @@ export const plannerTools = [
       if (!built.ok) return respond(built, renderPlan);
 
       const applied = await applyPlan(ctx.cookies, built.data, a.dryRun, a.acceptMatch);
+      // Kassans koll på hela vagnen efter skrivningen — fångar också varor som
+      // låg i vagnen sedan tidigare och har tagit slut.
+      const cartStock =
+        applied.ok && !applied.data.dryRun ? await cartStockCheck(ctx.cookies) : null;
       return respond(applied, (d) =>
         compact({
           plan: a.plan,
@@ -252,6 +263,10 @@ export const plannerTools = [
           kundvagn_fore: d.cartItemsBefore,
           ...(d.dryRun ? {} : { kundvagn_efter: d.cartItemsAfter }),
           berakn_summa: d.totalCost,
+          ...(built.data.stockCheck
+            ? { lagerkontroll_plan: renderStockCheck(built.data.stockCheck) }
+            : {}),
+          ...(cartStock ? { lagerkontroll_kundvagn: cartStock } : {}),
           ...(built.data.pendingDecisions > 0
             ? {
                 obesvarade_beslut: built.data.pendingDecisions,
@@ -330,6 +345,7 @@ function renderPlan(d: BuiltPlan): string {
           }
         : { forslag: null }),
       atgard: describeAction(l.action),
+      ...(l.stock ? { lager: STOCK_LABEL[l.stock] } : {}),
       ...(l.uncertainMatch && l.chosen
         ? {
             osaker_matchning:
@@ -355,6 +371,8 @@ function renderPlan(d: BuiltPlan): string {
         : {}),
     })),
 
+    ...(d.stockCheck ? { lagerkontroll: renderStockCheck(d.stockCheck) } : {}),
+
     ...(d.conflicts.length > 0
       ? {
           konflikter: d.conflicts.map((c) => ({
@@ -369,6 +387,37 @@ function renderPlan(d: BuiltPlan): string {
         }
       : {}),
   });
+}
+
+const STOCK_LABEL: Record<StockStatus, string> = {
+  i_lager: "i lager",
+  slut: "SLUT i butiken",
+  ej_i_sortiment: "säljs INTE i butiken",
+  okant: "okänt (kontrollen misslyckades)",
+};
+
+/** Lagerkontrollen som modellen ska agera på — butik, utfall, nästa steg. */
+export function renderStockCheck(sc: PlanStockCheck): Record<string, unknown> {
+  if (sc.skipped) return { kontrollerad: false, orsak: sc.skipped };
+  return {
+    butik: sc.store ? `${sc.store.name ?? "butik"} (${sc.store.storeId})` : null,
+    kontrollerade: sc.checked,
+    allt_i_lager: sc.problems.length === 0,
+    ...(sc.problems.length > 0
+      ? {
+          problem: sc.problems.map((p) => ({
+            nyckel: p.key,
+            vara: p.label,
+            produkt: `${p.name} (${p.code})`,
+            lager: STOCK_LABEL[p.status],
+          })),
+          nasta_steg:
+            "Raderna är blockerade och läggs inte i vagnen. Föreslå ersättare för " +
+            "användaren (willys_find_cheapest räknar mot butiken) och rätta med " +
+            "willys_plan_set_ingredient, eller ta bort ingrediensen.",
+        }
+      : {}),
+  };
 }
 
 function describeAction(a: PlanAction): string {

@@ -56,3 +56,28 @@ ihop — svaret listar det som en konflikt och du får be användaren välja enh
 Samma fällor som i `willys_find_cheapest`. Sätt `category` för tvetydiga varor
 och `mustContain` när söktermen riskerar att matcha fel — annars hamnar
 hundtugget i korgen igen, den här gången utan att någon tittar.
+
+## Lager i butiken — kassans koll, före kassan
+
+Willys avgör lager per butik. Utan aktiv butik visar sök och produktsidor
+e-handelns allmänna sortiment, och en vara som är slut i användarens butik ser
+köpbar ut ända tills kassans "Hantera varukorg" säger "Tillfälligt slut".
+
+Med `WILLYS_STORE_ID` satt aktiverar servern butiken i sessionen före varje
+inloggat anrop. Då gäller:
+
+- **Sökning och kandidater** visar bara det som går att köpa i butiken. En vara
+  som saknas i butiken syns inte alls — en blockerad rad säger därför
+  "inget köpbart i <butik> matchar", vilket kan betyda slut i butiken.
+- **`willys_plan_status`** kontrollerar varje vald produkt mot lagret och visar
+  `lager` per rad och ett block `lagerkontroll` (butik, `allt_i_lager`,
+  `problem`). En rad som är slut blockeras och läggs aldrig i vagnen.
+- **`willys_plan_apply`** gör samma kontroll, och efter en riktig körning
+  lagerkontrolleras hela vagnen (`lagerkontroll_kundvagn`) — också varor som
+  låg där sedan tidigare.
+- **`willys_check_stock`** kontrollerar hela kundvagnen (eller givna
+  `productCodes`) mot butiken. Kör den precis innan användaren går till kassan.
+
+Status per vara: `i lager`, `SLUT i butiken` (finns i sortimentet men är slut)
+eller `säljs INTE i butiken` (produktsidan svarar 404 med butiken aktiv).
+Föreslå ersättare och fråga användaren — byt eller ta inte bort något själv.
